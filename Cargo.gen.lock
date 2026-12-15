@@ -1,8 +1,8 @@
 {
   "schema_version": 2,
-  "cargo_lock_sha256": "ebeecf4b4174f8e0fd0085cebc31783f1bd8847c4728c37f5d93dcdfd8de060a",
+  "cargo_lock_sha256": "db871854c74d9f8596047447999efa91c7ebdeb43c4d16da1499571eeb4e8a19",
   "manifest_sha256": {
-    "Cargo.toml": "ce1319196e96482036fccfd1206693fcc0cfb7e114c00bf4572cd8580f34140a",
+    "Cargo.toml": "243bd7fb54c6aab1af91d2eda870fa90647538a4b57a174d9a78cf8e1f2e3936",
     "crates/cofre-fs/Cargo.toml": "de4528b9de2bf2f2601262c9d852571136883a7f321de573eff9a9964ff97902",
     "crates/cofre-secret/Cargo.toml": "8b23c7e828a7798ff51ffc2a58de009dc9e51399e69e1e18232ab0248ed9949a",
     "crates/cofre-types/Cargo.toml": "dfb11326535b7ff0485efca2c41ca7a2a4a80c2e51c973b3bfd8ab7ae527414f",
@@ -1341,7 +1341,7 @@
         "build_dependencies": [],
         "features": []
       },
-      "cofre-0.1.33": {
+      "cofre-0.1.34": {
         "runtime_dependencies": [
           {
             "name": "akeyless_api",
@@ -1378,7 +1378,7 @@
           },
           {
             "name": "cofre_types",
-            "package_key": "cofre-types-0.1.33",
+            "package_key": "cofre-types-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -1443,7 +1443,7 @@
           },
           {
             "name": "suminuri_yaml",
-            "package_key": "suminuri-yaml-0.1.33",
+            "package_key": "suminuri-yaml-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -1506,17 +1506,17 @@
           "default"
         ]
       },
-      "cofre-fs-0.1.33": {
+      "cofre-fs-0.1.34": {
         "runtime_dependencies": [],
         "build_dependencies": [],
         "features": []
       },
-      "cofre-secret-0.1.33": {
+      "cofre-secret-0.1.34": {
         "runtime_dependencies": [],
         "build_dependencies": [],
         "features": []
       },
-      "cofre-types-0.1.33": {
+      "cofre-types-0.1.34": {
         "runtime_dependencies": [
           {
             "name": "gen_platform",
@@ -8721,7 +8721,7 @@
           "std"
         ]
       },
-      "suminuri-0.1.33": {
+      "suminuri-0.1.34": {
         "runtime_dependencies": [
           {
             "name": "age",
@@ -8751,7 +8751,7 @@
           },
           {
             "name": "suminuri_wire",
-            "package_key": "suminuri-wire-0.1.33",
+            "package_key": "suminuri-wire-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -8761,7 +8761,7 @@
           },
           {
             "name": "suminuri_yaml",
-            "package_key": "suminuri-yaml-0.1.33",
+            "package_key": "suminuri-yaml-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -8795,7 +8795,7 @@
         "build_dependencies": [],
         "features": []
       },
-      "suminuri-install-0.1.33": {
+      "suminuri-install-0.1.34": {
         "runtime_dependencies": [
           {
             "name": "age",
@@ -8844,7 +8844,7 @@
           },
           {
             "name": "suminuri",
-            "package_key": "suminuri-0.1.33",
+            "package_key": "suminuri-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -8854,7 +8854,7 @@
           },
           {
             "name": "suminuri_wire",
-            "package_key": "suminuri-wire-0.1.33",
+            "package_key": "suminuri-wire-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -8864,7 +8864,7 @@
           },
           {
             "name": "suminuri_yaml",
-            "package_key": "suminuri-yaml-0.1.33",
+            "package_key": "suminuri-yaml-0.1.34",
             "kind": "normal",
             "features": [],
             "uses_default_features": true,
@@ -8876,7 +8876,7 @@
         "build_dependencies": [],
         "features": []
       },
-      "suminuri-wire-0.1.33": {
+      "suminuri-wire-0.1.34": {
         "runtime_dependencies": [
           {
             "name": "aes",
@@ -8986,7 +8986,7 @@
         "build_dependencies": [],
         "features": []
       },
-      "suminuri-yaml-0.1.33": {
+      "suminuri-yaml-0.1.34": {
         "runtime_dependencies": [
           {
             "name": "libyaml_safer",
@@ -13446,7 +13446,7 @@
     "clap_lex-1.1.0": {
       "edition": "2024"
     },
-    "cofre-0.1.33": {
+    "cofre-0.1.34": {
       "edition": "2024",
       "binaries": [
         {
@@ -13455,21 +13455,21 @@
         }
       ]
     },
-    "cofre-fs-0.1.33": {
+    "cofre-fs-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "cofre_fs",
         "path": "src/lib.rs"
       }
     },
-    "cofre-secret-0.1.33": {
+    "cofre-secret-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "cofre_secret",
         "path": "src/lib.rs"
       }
     },
-    "cofre-types-0.1.33": {
+    "cofre-types-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "cofre_types",
@@ -14166,7 +14166,7 @@
     "subtle-2.6.1": {
       "edition": "2018"
     },
-    "suminuri-0.1.33": {
+    "suminuri-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "suminuri",
@@ -14179,7 +14179,7 @@
         }
       ]
     },
-    "suminuri-install-0.1.33": {
+    "suminuri-install-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "suminuri_install",
@@ -14196,14 +14196,14 @@
         }
       ]
     },
-    "suminuri-wire-0.1.33": {
+    "suminuri-wire-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "suminuri_wire",
         "path": "src/lib.rs"
       }
     },
-    "suminuri-yaml-0.1.33": {
+    "suminuri-yaml-0.1.34": {
       "edition": "2024",
       "lib_target": {
         "name": "suminuri_yaml",
