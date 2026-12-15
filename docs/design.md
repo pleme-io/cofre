@@ -132,10 +132,10 @@ variables — typically rendered by sops-nix into the operator's shell.
   carries a structural-only entry (no value hashes). Adding
   `SecretBackend::read_for_inventory` (returning `BLAKE3(value || salt)`)
   enables tamper detection across rotations.
-- **Keypair generators.** WireGuard / SSH / TLS keypair policies are
-  declared but not yet implemented in `generation::generate`. Adding
-  them is straightforward; the `materialization_targets()` already
-  emits the dual-path shape.
+- **Keypair generators.** SSH Ed25519 ships through
+  `generation::generate_parts`. WireGuard, TLS and SSH RSA-4096 are
+  declared but not implemented; each adds one arm there, and the
+  suffixes come from `SecretGenPolicy::target_suffixes()`.
 - **More backends.** HashiCorp Vault, AWS Secrets Manager, GCP Secret
   Manager, Azure Key Vault, 1Password — all good candidates. PRs
   welcome.

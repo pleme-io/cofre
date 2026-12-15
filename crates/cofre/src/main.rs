@@ -180,10 +180,13 @@ async fn cmd_apply(manifest: &str, rotate: Option<&str>, mock: bool) -> i32 {
             BackendKind::Akeyless { .. } => {
                 if mock {
                     let mb = mock_backend.as_ref().unwrap();
-                    if let Err(e) = apply_one_via_backend(mb, s, &policy, force).await {
-                        eprintln!("error: {} via mock: {e}", s.name);
-                        errored += 1;
-                        continue;
+                    match apply_one_via_backend(mb, s, &policy, force).await {
+                        Ok(true) => wrote += 1,
+                        Ok(false) => skipped += 1,
+                        Err(e) => {
+                            eprintln!("error: {} via mock: {e}", s.name);
+                            errored += 1;
+                        }
                     }
                 } else {
                     if akeyless.is_none() {
@@ -196,13 +199,15 @@ async fn cmd_apply(manifest: &str, rotate: Option<&str>, mock: bool) -> i32 {
                         }
                     }
                     let ab = akeyless.as_ref().unwrap();
-                    if let Err(e) = apply_one_via_backend(ab, s, &policy, force).await {
-                        eprintln!("error: {} via akeyless: {e}", s.name);
-                        errored += 1;
-                        continue;
+                    match apply_one_via_backend(ab, s, &policy, force).await {
+                        Ok(true) => wrote += 1,
+                        Ok(false) => skipped += 1,
+                        Err(e) => {
+                            eprintln!("error: {} via akeyless: {e}", s.name);
+                            errored += 1;
+                        }
                     }
                 }
-                wrote += 1;
             }
             BackendKind::Sops { file, yaml_path } => {
                 sops_batches
@@ -223,12 +228,14 @@ async fn cmd_apply(manifest: &str, rotate: Option<&str>, mock: bool) -> i32 {
                     return 4;
                 }
                 let mb = mock_backend.as_ref().unwrap();
-                if let Err(e) = apply_one_via_backend(mb, s, &policy, force).await {
-                    eprintln!("error: {} via mock: {e}", s.name);
-                    errored += 1;
-                    continue;
+                match apply_one_via_backend(mb, s, &policy, force).await {
+                    Ok(true) => wrote += 1,
+                    Ok(false) => skipped += 1,
+                    Err(e) => {
+                        eprintln!("error: {} via mock: {e}", s.name);
+                        errored += 1;
+                    }
                 }
-                wrote += 1;
             }
         }
     }
@@ -244,11 +251,18 @@ async fn cmd_apply(manifest: &str, rotate: Option<&str>, mock: bool) -> i32 {
             }
         };
         match backend.apply_batch(entries).await {
-            Ok(true) => wrote += entries.len(),
-            // Idempotent no-op: every entry in this file's batch was
-            // already present and none carried force -- correctly
-            // "skipped", not an error and not a write.
-            Ok(false) => skipped += entries.len(),
+            Ok(results) => {
+                for r in results {
+                    match r.outcome {
+                        backends::SopsHookOutcome::Wrote => wrote += 1,
+                        backends::SopsHookOutcome::Skipped => skipped += 1,
+                        refused => {
+                            eprintln!("error: sops {file} {}: {refused:?}", r.yaml_path);
+                            errored += 1;
+                        }
+                    }
+                }
+            }
             Err(e) => {
                 eprintln!("error: sops apply for {file}: {e}");
                 errored += entries.len();
@@ -269,18 +283,60 @@ async fn apply_one_via_backend(
     policy: &cofre_types::SecretGenPolicy,
     force: bool,
 ) -> Result<bool, String> {
-    let exists = backend
-        .exists(secret)
-        .await
-        .map_err(|e| format!("exists: {e}"))?;
-    if exists && !force {
+    let halves: Vec<SecretRef> = policy
+        .target_suffixes()
+        .iter()
+        .map(|suffix| SecretRef {
+            backend: secret.backend.with_suffix(suffix),
+            ..secret.clone()
+        })
+        .collect();
+    let mut present = 0;
+    for half in &halves {
+        if backend
+            .exists(half)
+            .await
+            .map_err(|e| format!("exists: {e}"))?
+        {
+            present += 1;
+        }
+    }
+    if !force && present == halves.len() {
         return Ok(false);
     }
-    let value = generation::generate(policy).map_err(|e| format!("generate: {e}"))?;
-    backend
-        .write(secret, value)
-        .await
-        .map_err(|e| format!("write: {e}"))?;
+    if !force && present > 0 {
+        return Err(format!(
+            "refused: {present} of {} parts present; rotate to regenerate every part",
+            halves.len()
+        ));
+    }
+    let parts = generation::generate_parts(policy).map_err(|e| format!("generate: {e}"))?;
+    for (half, part) in halves.iter().zip(parts) {
+        backend
+            .write(half, part.value)
+            .await
+            .map_err(|e| format!("write: {e}"))?;
+    }
+    Ok(true)
+}
+
+async fn all_parts_exist(
+    backend: &dyn backends::SecretBackend,
+    secret: &SecretRef,
+) -> Result<bool, backends::BackendError> {
+    let suffixes = secret
+        .generation
+        .as_ref()
+        .map_or(&[""][..], cofre_types::SecretGenPolicy::target_suffixes);
+    for suffix in suffixes {
+        let half = SecretRef {
+            backend: secret.backend.with_suffix(suffix),
+            ..secret.clone()
+        };
+        if !backend.exists(&half).await? {
+            return Ok(false);
+        }
+    }
     Ok(true)
 }
 
@@ -314,7 +370,7 @@ async fn cmd_verify(manifest: &str, mock: bool) -> i32 {
                 if mock {
                     Ok(false)
                 } else {
-                    akeyless.as_ref().unwrap().exists(s).await
+                    all_parts_exist(akeyless.as_ref().unwrap(), s).await
                 }
             }
             BackendKind::Mock { .. } => mock_backend.as_ref().unwrap().exists(s).await,

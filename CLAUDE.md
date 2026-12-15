@@ -93,9 +93,9 @@ violations:
 ## Tests
 
 ```
-crates/cofre-types  →  28 tests (validators, round-trip, materialization targets)
-crates/cofre        →  11 tests (generation, mock backend, YAML helpers)
-                       39 tests total, all sandboxed (no network, no fs writes)
+crates/cofre-types  →  36 unit + 7 integration (validators, round-trip, targets, wire contract)
+crates/cofre        →  28 unit + 3 integration (generation, SSH keypair, SOPS hook, no key bytes in output)
+                       run through nix: .#checks.<system>.rust-test-cofre{,-types}
 ```
 
 Backend-specific integration tests (real SOPS, real Akeyless) are NOT

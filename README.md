@@ -122,7 +122,7 @@ cofre apply --manifest my-plan.yaml --rotate vnc-password
 | `Token { length, prefix? }` | Optional prefix + alphanumeric body. |
 | `PreSharedKey { length_bytes }` | Random bytes encoded as base64 url-safe. |
 | `WireguardKeypair` | X25519 keypair → `<path>.private` + `<path>.public`. *(planned)* |
-| `SshKeypair { algo }` | Ed25519 / RSA-4096 → OpenSSH PEM + `.pub`. *(planned)* |
+| `SshKeypair { algo, comment }` | Ed25519 → OpenSSH PEM at `.private` + authorized_keys line at `.public`, both carrying `comment`. RSA-4096 planned. |
 | `TlsKeypair { algo, validity_days }` | Self-signed cert + key. *(planned)* |
 
 ## Backends

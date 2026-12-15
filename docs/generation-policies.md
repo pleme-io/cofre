@@ -102,12 +102,30 @@ X25519 keypair. Materializes TWO entries: `<path>.private` and
 **Status:** declared in cofre-types, not yet implemented in
 `generation::generate`. PRs welcome.
 
-## `SshKeypair { algo }` *(planned)*
+## `SshKeypair { algo, comment }`
 
-OpenSSH keypair (Ed25519 or RSA-4096). Materializes `<path>.private`
-(OpenSSH PEM) and `<path>.public` (`ssh-ed25519 AAAA... comment` line).
+OpenSSH keypair. Materializes `<path>.private` (unencrypted OpenSSH PEM,
+carrying `comment`) and `<path>.public` (one authorized_keys line,
+`ssh-ed25519 AAAA... <comment>`). For a SOPS backend, `<path>` is the
+`yaml_path`, so both halves land under one mapping.
 
-**Status:** declared in cofre-types, not yet implemented.
+```yaml
+generation:
+  kind: ssh-keypair
+  algo: ed25519
+  comment: git@github.com:<org>/<repo>.git
+```
+
+| Field | Values | Rule |
+|---|---|---|
+| `algo` | `ed25519` | `rsa-4096` parses, then refuses at generation (`NotYetImplemented`) |
+| `comment` | any printable text, default empty | a control character fails `Plan::validate()` |
+
+Idempotence is per keypair. Both halves present: skipped. Neither present:
+both written. One present: refused, nothing written; `--rotate <name>`
+regenerates both. A scalar where the keypair mapping belongs is refused even
+on rotation. Each refusal names its `yaml_path`; siblings in the same file
+still apply.
 
 ## `TlsKeypair { algo, validity_days }` *(planned)*
 

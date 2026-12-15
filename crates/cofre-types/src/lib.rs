@@ -125,7 +125,11 @@ pub enum SecretGenPolicy {
     /// An SSH keypair (Ed25519 or RSA). Same dual-path materialization
     /// as WireGuard: `<path>.private` (OpenSSH PEM), `<path>.public`
     /// (`ssh-ed25519 AAAA... comment` line).
-    SshKeypair { algo: SshAlgo },
+    SshKeypair {
+        algo: SshAlgo,
+        #[serde(default)]
+        comment: String,
+    },
     /// A self-signed TLS keypair, valid `validity_days` from generation.
     /// Materializes `<path>.key` (PEM) + `<path>.crt` (PEM).
     TlsKeypair { algo: TlsAlgo, validity_days: u32 },
@@ -151,10 +155,25 @@ impl SecretGenPolicy {
     /// policies are 1; keypair policies are 2.
     #[must_use]
     pub fn backend_paths(&self) -> usize {
+        self.target_suffixes().len()
+    }
+
+    #[must_use]
+    pub fn target_suffixes(&self) -> &'static [&'static str] {
         match self {
-            Self::WireguardKeypair | Self::SshKeypair { .. } | Self::TlsKeypair { .. } => 2,
-            _ => 1,
+            Self::WireguardKeypair | Self::SshKeypair { .. } => &["private", "public"],
+            Self::TlsKeypair { .. } => &["key", "crt"],
+            Self::PasswordRandom { .. } | Self::PreSharedKey { .. } | Self::Token { .. } => &[""],
         }
+    }
+}
+
+#[must_use]
+pub fn suffixed(base: &str, suffix: &str) -> String {
+    if suffix.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}.{suffix}")
     }
 }
 
@@ -235,6 +254,22 @@ impl BackendKind {
     }
 
     #[must_use]
+    pub fn with_suffix(&self, suffix: &str) -> Self {
+        match self {
+            Self::Sops { file, yaml_path } => Self::Sops {
+                file: file.clone(),
+                yaml_path: suffixed(yaml_path, suffix),
+            },
+            Self::Akeyless { path } => Self::Akeyless {
+                path: suffixed(path, suffix),
+            },
+            Self::Mock { name } => Self::Mock {
+                name: suffixed(name, suffix),
+            },
+        }
+    }
+
+    #[must_use]
     pub fn is_test_only(&self) -> bool {
         matches!(self, Self::Mock { .. })
     }
@@ -283,16 +318,12 @@ impl SecretRef {
     /// keypair policies: two suffixed paths.
     #[must_use]
     pub fn materialization_targets(&self) -> Vec<String> {
-        let base = self.backend.stable_id();
-        match &self.generation {
-            Some(SecretGenPolicy::WireguardKeypair) | Some(SecretGenPolicy::SshKeypair { .. }) => {
-                vec![format!("{base}.private"), format!("{base}.public")]
-            }
-            Some(SecretGenPolicy::TlsKeypair { .. }) => {
-                vec![format!("{base}.key"), format!("{base}.crt")]
-            }
-            _ => vec![base],
-        }
+        self.generation
+            .as_ref()
+            .map_or(&[""][..], SecretGenPolicy::target_suffixes)
+            .iter()
+            .map(|suffix| self.backend.with_suffix(suffix).stable_id())
+            .collect()
     }
 }
 
@@ -406,6 +437,8 @@ pub enum PlanError {
     EmptySopsYamlPath,
     #[error("Akeyless backend path must start with '/' (was {0:?})")]
     InvalidAkeylessPath(String),
+    #[error("SshKeypair comment must be printable with no control characters (was {0:?})")]
+    InvalidSshComment(String),
     #[error("plan must contain at least one secret")]
     EmptyPlan,
 }
@@ -527,7 +560,12 @@ fn validate_generation(g: &SecretGenPolicy) -> Result<(), PlanError> {
                 return Err(PlanError::ZeroValidityDays);
             }
         }
-        SecretGenPolicy::WireguardKeypair | SecretGenPolicy::SshKeypair { .. } => {}
+        SecretGenPolicy::SshKeypair { comment, .. } => {
+            if comment.chars().any(char::is_control) {
+                return Err(PlanError::InvalidSshComment(comment.clone()));
+            }
+        }
+        SecretGenPolicy::WireguardKeypair => {}
     }
     Ok(())
 }
@@ -1048,7 +1086,11 @@ mod tests {
                 "{} declares no secrets — a vacuous plan validates but materializes nothing",
                 path.display()
             );
-            assert!(!plan.test_only, "{} is a fleet plan, not a fixture", path.display());
+            assert!(
+                !plan.test_only,
+                "{} is a fleet plan, not a fixture",
+                path.display()
+            );
             for s in &plan.secrets {
                 assert!(
                     matches!(s.backend, BackendKind::Sops { .. }),
@@ -1059,5 +1101,137 @@ mod tests {
                 assert_eq!(s.rotation, RotationPolicy::Quarterly);
             }
         }
+    }
+
+    fn deploy_key(comment: &str) -> SecretRef {
+        SecretRef {
+            name: "deploy-key".into(),
+            description: None,
+            backend: BackendKind::Sops {
+                file: "/s/secrets.yaml".into(),
+                yaml_path: "github.deploy-keys.repo".into(),
+            },
+            generation: Some(SecretGenPolicy::SshKeypair {
+                algo: SshAlgo::Ed25519,
+                comment: comment.into(),
+            }),
+            rotation: RotationPolicy::Manual,
+            labels: vec![],
+        }
+    }
+
+    #[test]
+    fn ssh_keypair_targets_are_private_and_public_under_the_yaml_path() {
+        assert_eq!(
+            deploy_key("git@github.com:o/r.git").materialization_targets(),
+            vec![
+                "sops:/s/secrets.yaml:github.deploy-keys.repo.private".to_string(),
+                "sops:/s/secrets.yaml:github.deploy-keys.repo.public".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn ssh_keypair_declaration_parses_from_yaml() {
+        let body = r#"
+apiVersion: pleme.io/v1
+kind: SecretMaterializationPlan
+metadata:
+  name: deploy-keys
+secrets:
+  - name: repo-deploy-key
+    backend:
+      kind: sops
+      file: /s/secrets.yaml
+      yaml_path: github.deploy-keys.repo
+    generation:
+      kind: ssh-keypair
+      algo: ed25519
+      comment: git@github.com:o/r.git
+    rotation: manual
+"#;
+        let plan = SecretMaterializationPlan::from_yaml(body).unwrap();
+        assert_eq!(
+            plan.secrets[0].generation,
+            Some(SecretGenPolicy::SshKeypair {
+                algo: SshAlgo::Ed25519,
+                comment: "git@github.com:o/r.git".into(),
+            })
+        );
+    }
+
+    #[test]
+    fn ssh_keypair_without_comment_defaults_to_empty() {
+        let g: SecretGenPolicy =
+            serde_norway::from_str("kind: ssh-keypair\nalgo: ed25519\n").unwrap();
+        assert_eq!(
+            g,
+            SecretGenPolicy::SshKeypair {
+                algo: SshAlgo::Ed25519,
+                comment: String::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn ssh_comment_with_control_character_rejected() {
+        for bad in ["a\nb", "a\rb", "a\tb", "a\u{0}b"] {
+            let p = SecretMaterializationPlan::new("p", vec![deploy_key(bad)]);
+            assert!(
+                matches!(p.validate(), Err(PlanError::InvalidSshComment(_))),
+                "{bad:?} accepted"
+            );
+        }
+        let ok = SecretMaterializationPlan::new("p", vec![deploy_key("git@github.com:o/r.git")]);
+        assert!(ok.validate().is_ok());
+    }
+
+    #[test]
+    fn keypair_halves_collide_with_a_sibling_secret_at_the_same_path() {
+        let other = SecretRef::password(
+            "other",
+            BackendKind::Sops {
+                file: "/s/secrets.yaml".into(),
+                yaml_path: "github.deploy-keys.repo.public".into(),
+            },
+            16,
+        );
+        let p = SecretMaterializationPlan::new("p", vec![deploy_key("c"), other]);
+        assert!(matches!(p.validate(), Err(PlanError::DuplicateBackend(_))));
+    }
+
+    #[test]
+    fn backend_paths_equals_target_count_for_every_policy() {
+        for g in [
+            SecretGenPolicy::PasswordRandom {
+                length: 8,
+                charset: Charset::Hex,
+                max_length: None,
+            },
+            SecretGenPolicy::PreSharedKey { length_bytes: 8 },
+            SecretGenPolicy::Token {
+                length: 8,
+                prefix: None,
+            },
+            SecretGenPolicy::WireguardKeypair,
+            SecretGenPolicy::SshKeypair {
+                algo: SshAlgo::Ed25519,
+                comment: String::new(),
+            },
+            SecretGenPolicy::TlsKeypair {
+                algo: TlsAlgo::Ed25519,
+                validity_days: 1,
+            },
+        ] {
+            let mut s = deploy_key("");
+            s.generation = Some(g.clone());
+            assert_eq!(s.materialization_targets().len(), g.backend_paths());
+        }
+    }
+
+    #[test]
+    fn suffixed_with_empty_suffix_is_the_base() {
+        assert_eq!(suffixed("a.b", ""), "a.b");
+        assert_eq!(suffixed("a.b", "public"), "a.b.public");
     }
 }

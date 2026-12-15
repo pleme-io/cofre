@@ -39,7 +39,7 @@ pedantic = "warn"
 # pre-commit hook refused it -- correctly. "It is only a test fixture" is the
 # rationalization that guard exists to stop, and the guard does not get to be
 # right only when it is convenient.
-ssh-key = { version = "0.6", features = ["ed25519", "alloc", "rand_core"] }
+ssh-key = { workspace = true, features = ["rand_core"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 
 [[bin]]

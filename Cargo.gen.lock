@@ -1,16 +1,16 @@
 {
   "schema_version": 2,
-  "cargo_lock_sha256": "bcbef34e3b14f3e4838104a7403ec05a5cd4a96f7f5260b98cb96195718b2d21",
+  "cargo_lock_sha256": "bde6e6b0beeca1011705fb255aff579ee11f522d1b82f2087436887a4586e09a",
   "manifest_sha256": {
-    "Cargo.toml": "f870fd032f1a60d877ea44f687538dc77bfd50f8f1dfd3db0287a4305906413d",
+    "Cargo.toml": "0917a7739d6498c94b5abc1cf1744635aab717c5c56366ed9a49d84d15759c57",
     "crates/cofre-fs/Cargo.toml": "de4528b9de2bf2f2601262c9d852571136883a7f321de573eff9a9964ff97902",
     "crates/cofre-secret/Cargo.toml": "8b23c7e828a7798ff51ffc2a58de009dc9e51399e69e1e18232ab0248ed9949a",
     "crates/cofre-types/Cargo.toml": "dfb11326535b7ff0485efca2c41ca7a2a4a80c2e51c973b3bfd8ab7ae527414f",
-    "crates/cofre/Cargo.toml": "92fce3128668b61ec3a0ed8ab1708d805172736e4b1c199a6cc951f4c00964a0",
-    "crates/suminuri-install/Cargo.toml": "5dc526aa73ea286fdbcf3427a8ce618744a3eaff45b9d6a0d2694dd5899df3b1",
+    "crates/cofre/Cargo.toml": "08844ce93ca23a2cce9d635c488554ec613d77478977e21f6192e0587012523c",
+    "crates/suminuri-install/Cargo.toml": "19f2d5025e4e0d1f32c4157f9b10361eb1e9b7a8fce83c92257b92a8a56ceb8e",
     "crates/suminuri-wire/Cargo.toml": "d456c4265f7b2a28742dcaf0b8b390cb66e537efa228810edb268ea04b0cbc6c",
     "crates/suminuri-yaml/Cargo.toml": "6f8b21e46ad66408554594d0313eabdd07cdab1dde42590f7c363098299f78c8",
-    "crates/suminuri/Cargo.toml": "443ee6f4522a3eb1501e4cfb136c75c2ecd796dbee8a817b80681e29132fab3a"
+    "crates/suminuri/Cargo.toml": "aee3c72bcbc087f5c5709797f82e3310c188ddc82466836c4b68e0dd90ae29fd"
   },
   "target_resolves": {
     "base": {
@@ -1423,6 +1423,19 @@
             "package_key": "serde_norway-0.9.42",
             "kind": "normal",
             "features": [],
+            "uses_default_features": true,
+            "optional": false,
+            "target": null,
+            "tree": "target"
+          },
+          {
+            "name": "ssh_key",
+            "package_key": "ssh-key-0.6.7",
+            "kind": "normal",
+            "features": [
+              "alloc",
+              "ed25519"
+            ],
             "uses_default_features": true,
             "optional": false,
             "target": null,

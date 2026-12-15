@@ -56,6 +56,7 @@ thiserror = "2"
 getrandom = "0.2"
 zeroize = { version = "1", features = ["zeroize_derive"] }
 blake3 = "1"
+ssh-key = { version = "0.6", features = ["ed25519", "alloc"] }
 
 # CLI
 clap = { version = "4", features = ["derive", "env"] }

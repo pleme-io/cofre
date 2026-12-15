@@ -292,9 +292,10 @@ impl SopsBackend {
     /// Returns `true` when the batch wrote at least one new value,
     /// `false` when every entry in the batch was already present (an
     /// idempotent no-op — sops's own exit 200, "file has not changed").
-    pub async fn apply_batch(&self, plan_slice: &[SopsHookEntry]) -> Result<bool, BackendError> {
-        // Write the plan slice (no secrets, just policy) to a 0600
-        // tempfile that the hook child reads.
+    pub async fn apply_batch(
+        &self,
+        plan_slice: &[SopsHookEntry],
+    ) -> Result<Vec<SopsHookResult>, BackendError> {
         let mut tmp = tempfile::Builder::new()
             .prefix("cofre-sops-plan-")
             .suffix(".json")
@@ -304,6 +305,11 @@ impl SopsBackend {
             .map_err(|e| BackendError::Io(format!("plan serialize: {e}")))?;
         std::io::Write::write_all(tmp.as_file_mut(), plan_json.as_bytes())
             .map_err(|e| BackendError::Io(format!("plan write: {e}")))?;
+        let results = tempfile::Builder::new()
+            .prefix("cofre-sops-result-")
+            .suffix(".json")
+            .tempfile()
+            .map_err(|e| BackendError::Io(format!("tempfile: {e}")))?;
 
         let plan_path = tmp.path().to_path_buf();
         let editor_cmd = format!("{} __sops-editor-hook", self.self_argv0.display());
@@ -312,28 +318,21 @@ impl SopsBackend {
             .arg(&self.file_path)
             .env("EDITOR", &editor_cmd)
             .env("COFRE_SOPS_PLAN_PATH", &plan_path)
+            .env("COFRE_SOPS_RESULT_PATH", results.path())
             .status()
             .await
             .map_err(|e| BackendError::Io(format!("spawn sops: {e}")))?;
 
-        // Drop tmpfile (auto-unlinks).
         drop(tmp);
 
-        // sops's own documented convention: exit 200 means the editor
-        // hook made no changes to the plaintext (every entry in this
-        // batch was already present and none carried `force: true`) --
-        // an idempotent no-op, not a failure. Only run_editor_hook can
-        // produce this: it computes `wrote_any` and never touches the
-        // plaintext file when it's false, which is exactly what leaves
-        // sops with nothing to re-encrypt.
         const SOPS_NO_CHANGES: i32 = 200;
-        if status.code() == Some(SOPS_NO_CHANGES) {
-            return Ok(false);
-        }
-        if !status.success() {
+        if status.code() != Some(SOPS_NO_CHANGES) && !status.success() {
             return Err(BackendError::Io(format!("sops exited with {status:?}")));
         }
-        Ok(true)
+        let body = std::fs::read(results.path())
+            .map_err(|e| BackendError::Io(format!("hook result read: {e}")))?;
+        serde_json::from_slice(&body)
+            .map_err(|e| BackendError::Io(format!("hook result parse: {e}")))
     }
 }
 
@@ -362,6 +361,67 @@ pub struct SopsHookEntry {
     pub policy: cofre_types::SecretGenPolicy,
     /// True ⇒ overwrite even if present (driven by `--rotate`).
     pub force: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SopsHookOutcome {
+    Wrote,
+    Skipped,
+    RefusedPartial,
+    RefusedConflict,
+    GenerationFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SopsHookResult {
+    pub yaml_path: String,
+    pub outcome: SopsHookOutcome,
+}
+
+pub fn apply_hook_entries(
+    root: &mut suminuri_yaml::Value,
+    plan_slice: &[SopsHookEntry],
+) -> Vec<SopsHookResult> {
+    plan_slice
+        .iter()
+        .map(|entry| SopsHookResult {
+            yaml_path: entry.yaml_path.clone(),
+            outcome: apply_hook_entry(root, entry),
+        })
+        .collect()
+}
+
+fn apply_hook_entry(root: &mut suminuri_yaml::Value, entry: &SopsHookEntry) -> SopsHookOutcome {
+    let paths: Vec<String> = entry
+        .policy
+        .target_suffixes()
+        .iter()
+        .map(|suffix| cofre_types::suffixed(&entry.yaml_path, suffix))
+        .collect();
+    if paths.iter().any(|p| yaml_path_blocked(root, p)) {
+        return SopsHookOutcome::RefusedConflict;
+    }
+    let present = paths.iter().filter(|p| yaml_get(root, p).is_some()).count();
+    if !entry.force {
+        if present == paths.len() {
+            return SopsHookOutcome::Skipped;
+        }
+        if present > 0 {
+            return SopsHookOutcome::RefusedPartial;
+        }
+    }
+    let Ok(parts) = generation::generate_parts(&entry.policy) else {
+        return SopsHookOutcome::GenerationFailed;
+    };
+    for part in parts {
+        yaml_set(
+            root,
+            &cofre_types::suffixed(&entry.yaml_path, part.suffix),
+            (*part.value).clone(),
+        );
+    }
+    SopsHookOutcome::Wrote
 }
 
 /// Run the SOPS editor hook. Called by `main` when argv is
@@ -424,16 +484,12 @@ pub fn run_editor_hook(plaintext_path: &std::path::Path) -> std::io::Result<()> 
         std::io::Error::new(std::io::ErrorKind::InvalidData, "empty YAML document")
     })?;
 
-    let mut wrote_any = false;
-    for entry in &plan_slice {
-        let already_present = yaml_get(root, &entry.yaml_path).is_some();
-        if already_present && !entry.force {
-            continue;
-        }
-        let value = generation::generate(&entry.policy)
+    let results = apply_hook_entries(root, &plan_slice);
+    let wrote_any = results.iter().any(|r| r.outcome == SopsHookOutcome::Wrote);
+    if let Ok(result_path) = std::env::var("COFRE_SOPS_RESULT_PATH") {
+        let json = serde_json::to_vec(&results)
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
-        yaml_set(root, &entry.yaml_path, (*value).clone());
-        wrote_any = true;
+        std::fs::write(result_path, json)?;
     }
 
     if wrote_any {
@@ -457,6 +513,21 @@ fn yaml_get<'a>(doc: &'a suminuri_yaml::Value, dotted: &str) -> Option<&'a sumin
         cur = cur.get(part)?;
     }
     Some(cur)
+}
+
+fn yaml_path_blocked(doc: &suminuri_yaml::Value, dotted: &str) -> bool {
+    let mut cur = doc;
+    let parts: Vec<&str> = dotted.split('.').collect();
+    for part in &parts[..parts.len() - 1] {
+        if !matches!(cur, suminuri_yaml::Value::Mapping(_)) {
+            return true;
+        }
+        match cur.get(part) {
+            Some(next) => cur = next,
+            None => return false,
+        }
+    }
+    !matches!(cur, suminuri_yaml::Value::Mapping(_))
 }
 
 /// Set a dotted path, creating intermediate mappings.
@@ -673,5 +744,152 @@ github:
             out.contains("gamma: rewritten"),
             "write did not take:\n{out}"
         );
+    }
+
+    fn deploy_key_entry(path: &str, force: bool) -> SopsHookEntry {
+        SopsHookEntry {
+            yaml_path: path.into(),
+            policy: SecretGenPolicy::SshKeypair {
+                algo: cofre_types::SshAlgo::Ed25519,
+                comment: "git@github.com:o/r.git".into(),
+            },
+            force,
+        }
+    }
+
+    fn doc(src: &str) -> suminuri_yaml::Value {
+        suminuri_yaml::parse(src).unwrap().roots.remove(0)
+    }
+
+    fn emit(v: &suminuri_yaml::Value) -> String {
+        suminuri_yaml::emit(
+            &suminuri_yaml::Document::single(v.clone()),
+            suminuri_yaml::EmitOptions::default(),
+        )
+        .unwrap()
+    }
+
+    fn outcomes(r: &[SopsHookResult]) -> Vec<SopsHookOutcome> {
+        r.iter().map(|x| x.outcome).collect()
+    }
+
+    #[test]
+    fn hook_writes_both_halves_of_an_ssh_keypair() {
+        let mut root = doc("other: kept\n");
+        let r = apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        assert_eq!(outcomes(&r), vec![SopsHookOutcome::Wrote]);
+        let private = scalar_at(&root, "gh.deploy.repo.private").unwrap();
+        let public = scalar_at(&root, "gh.deploy.repo.public").unwrap();
+        let key = ssh_key::PrivateKey::from_openssh(private.as_bytes()).unwrap();
+        assert_eq!(key.comment(), "git@github.com:o/r.git");
+        assert_eq!(key.public_key().to_openssh().unwrap(), public);
+        assert_eq!(scalar_at(&root, "other").as_deref(), Some("kept"));
+    }
+
+    #[test]
+    fn keypair_survives_emit_and_reparse_byte_for_byte() {
+        let mut root = doc("other: kept\n");
+        apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        let reparsed = doc(&emit(&root));
+        for half in ["gh.deploy.repo.private", "gh.deploy.repo.public"] {
+            assert_eq!(scalar_at(&reparsed, half), scalar_at(&root, half), "{half}");
+        }
+        let private = scalar_at(&reparsed, "gh.deploy.repo.private").unwrap();
+        assert!(ssh_key::PrivateKey::from_openssh(private.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn hook_skips_a_present_keypair_without_rotation() {
+        let mut root = doc("other: kept\n");
+        apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        let before = emit(&root);
+        let r = apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        assert_eq!(outcomes(&r), vec![SopsHookOutcome::Skipped]);
+        assert_eq!(emit(&root), before);
+    }
+
+    #[test]
+    fn hook_regenerates_both_halves_on_rotation() {
+        let mut root = doc("other: kept\n");
+        apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        let old_private = scalar_at(&root, "gh.deploy.repo.private").unwrap();
+        let old_public = scalar_at(&root, "gh.deploy.repo.public").unwrap();
+        let r = apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", true)]);
+        assert_eq!(outcomes(&r), vec![SopsHookOutcome::Wrote]);
+        assert_ne!(
+            scalar_at(&root, "gh.deploy.repo.private").unwrap(),
+            old_private
+        );
+        assert_ne!(
+            scalar_at(&root, "gh.deploy.repo.public").unwrap(),
+            old_public
+        );
+    }
+
+    #[test]
+    fn hook_refuses_a_partial_keypair_and_leaves_it_untouched() {
+        let mut root = doc("gh:\n  deploy:\n    repo:\n      public: only-half\n");
+        let before = emit(&root);
+        let r = apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        assert_eq!(outcomes(&r), vec![SopsHookOutcome::RefusedPartial]);
+        assert_eq!(emit(&root), before);
+    }
+
+    #[test]
+    fn hook_refuses_to_replace_a_scalar_with_a_keypair_even_on_rotation() {
+        for force in [false, true] {
+            let mut root = doc("gh:\n  deploy:\n    repo: a-scalar\n");
+            let before = emit(&root);
+            let r = apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", force)]);
+            assert_eq!(outcomes(&r), vec![SopsHookOutcome::RefusedConflict]);
+            assert_eq!(emit(&root), before);
+        }
+    }
+
+    #[test]
+    fn a_refused_entry_does_not_stop_its_siblings() {
+        let mut root = doc("gh:\n  deploy:\n    bad:\n      public: only-half\n");
+        let r = apply_hook_entries(
+            &mut root,
+            &[
+                deploy_key_entry("gh.deploy.bad", false),
+                deploy_key_entry("gh.deploy.good", false),
+            ],
+        );
+        assert_eq!(
+            outcomes(&r),
+            vec![SopsHookOutcome::RefusedPartial, SopsHookOutcome::Wrote]
+        );
+        assert!(scalar_at(&root, "gh.deploy.good.private").is_some());
+    }
+
+    #[test]
+    fn hook_results_carry_no_key_material() {
+        let mut root = doc("other: kept\n");
+        let r = apply_hook_entries(&mut root, &[deploy_key_entry("gh.deploy.repo", false)]);
+        let json = serde_json::to_string(&r).unwrap();
+        let public = scalar_at(&root, "gh.deploy.repo.public").unwrap();
+        let blob = public.split(' ').nth(1).unwrap();
+        assert!(!json.contains(blob));
+        assert!(!json.contains("ssh-ed25519"));
+        assert!(!json.contains("OPENSSH"));
+    }
+
+    #[test]
+    fn single_value_entries_keep_their_unsuffixed_path() {
+        let mut root = doc("other: kept\n");
+        let entry = SopsHookEntry {
+            yaml_path: "a.token".into(),
+            policy: SecretGenPolicy::Token {
+                length: 8,
+                prefix: None,
+            },
+            force: false,
+        };
+        let r = apply_hook_entries(&mut root, &[entry.clone()]);
+        assert_eq!(outcomes(&r), vec![SopsHookOutcome::Wrote]);
+        assert_eq!(scalar_at(&root, "a.token").map(|v| v.len()), Some(8));
+        let again = apply_hook_entries(&mut root, &[entry]);
+        assert_eq!(outcomes(&again), vec![SopsHookOutcome::Skipped]);
     }
 }

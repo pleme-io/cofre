@@ -8,7 +8,7 @@
 //!     output distribution is uniform regardless of alphabet size.
 //!   - This module never logs, prints, or returns plaintext via stdout.
 
-use cofre_types::{Charset, SecretGenPolicy};
+use cofre_types::{Charset, SecretGenPolicy, SshAlgo};
 use zeroize::Zeroizing;
 
 #[derive(Debug, thiserror::Error)]
@@ -17,6 +17,56 @@ pub enum GenerationError {
     GetRandom(getrandom::Error),
     #[error("policy {0:?} is not yet implemented in this build of cofre")]
     NotYetImplemented(&'static str),
+    #[error("OpenSSH key encoding failure")]
+    SshEncoding,
+}
+
+pub struct Part {
+    pub suffix: &'static str,
+    pub value: Zeroizing<String>,
+}
+
+pub fn generate_parts(policy: &SecretGenPolicy) -> Result<Vec<Part>, GenerationError> {
+    match policy {
+        SecretGenPolicy::SshKeypair {
+            algo: SshAlgo::Ed25519,
+            comment,
+        } => ssh_ed25519(comment),
+        SecretGenPolicy::SshKeypair {
+            algo: SshAlgo::Rsa4096,
+            ..
+        } => Err(GenerationError::NotYetImplemented("SshKeypair rsa-4096")),
+        _ => Ok(vec![Part {
+            suffix: "",
+            value: generate(policy)?,
+        }]),
+    }
+}
+
+fn ssh_ed25519(comment: &str) -> Result<Vec<Part>, GenerationError> {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    getrandom::getrandom(&mut *seed)?;
+    let pair = ssh_key::private::Ed25519Keypair::from_seed(&seed);
+    let key = ssh_key::PrivateKey::new(ssh_key::private::KeypairData::Ed25519(pair), comment)
+        .map_err(|_| GenerationError::SshEncoding)?;
+    let private = key
+        .to_openssh(ssh_key::LineEnding::LF)
+        .map_err(|_| GenerationError::SshEncoding)?;
+    let public = Zeroizing::new(
+        key.public_key()
+            .to_openssh()
+            .map_err(|_| GenerationError::SshEncoding)?,
+    );
+    Ok(vec![
+        Part {
+            suffix: "private",
+            value: private,
+        },
+        Part {
+            suffix: "public",
+            value: public,
+        },
+    ])
 }
 
 impl From<getrandom::Error> for GenerationError {
@@ -28,7 +78,7 @@ impl From<getrandom::Error> for GenerationError {
 /// Materialize a single secret value per the declared policy. Caller
 /// owns the returned `Zeroizing<String>` and is responsible for wiring
 /// it into a `SecretBackend::write` call without ever exposing it.
-pub fn generate(policy: &SecretGenPolicy) -> Result<Zeroizing<String>, GenerationError> {
+fn generate(policy: &SecretGenPolicy) -> Result<Zeroizing<String>, GenerationError> {
     match policy {
         SecretGenPolicy::PasswordRandom {
             length, charset, ..
@@ -205,7 +255,8 @@ mod tests {
         for p in [
             SecretGenPolicy::WireguardKeypair,
             SecretGenPolicy::SshKeypair {
-                algo: cofre_types::SshAlgo::Ed25519,
+                algo: SshAlgo::Rsa4096,
+                comment: String::new(),
             },
             SecretGenPolicy::TlsKeypair {
                 algo: cofre_types::TlsAlgo::Ed25519,
@@ -213,9 +264,70 @@ mod tests {
             },
         ] {
             assert!(matches!(
-                generate(&p),
+                generate_parts(&p),
                 Err(GenerationError::NotYetImplemented(_))
             ));
         }
+    }
+
+    fn ed25519(comment: &str) -> SecretGenPolicy {
+        SecretGenPolicy::SshKeypair {
+            algo: SshAlgo::Ed25519,
+            comment: comment.into(),
+        }
+    }
+
+    #[test]
+    fn ssh_ed25519_parts_follow_the_policy_suffixes() {
+        let p = ed25519("git@github.com:o/r.git");
+        let parts = generate_parts(&p).unwrap();
+        let suffixes: Vec<&str> = parts.iter().map(|x| x.suffix).collect();
+        assert_eq!(suffixes, p.target_suffixes());
+    }
+
+    #[test]
+    fn ssh_ed25519_private_half_is_openssh_and_carries_the_comment() {
+        let comment = "git@github.com:o/r.git";
+        let parts = generate_parts(&ed25519(comment)).unwrap();
+        let key = ssh_key::PrivateKey::from_openssh(parts[0].value.as_bytes()).unwrap();
+        assert_eq!(key.algorithm(), ssh_key::Algorithm::Ed25519);
+        assert_eq!(key.comment(), comment);
+        assert!(!key.is_encrypted());
+    }
+
+    #[test]
+    fn ssh_ed25519_public_half_is_authorized_keys_line_of_the_private_half() {
+        let comment = "git@github.com:o/r.git";
+        let parts = generate_parts(&ed25519(comment)).unwrap();
+        let key = ssh_key::PrivateKey::from_openssh(parts[0].value.as_bytes()).unwrap();
+        let line: &str = &parts[1].value;
+        assert!(!line.contains('\n'));
+        let fields: Vec<&str> = line.split(' ').collect();
+        assert_eq!(fields.len(), 3);
+        assert_eq!(fields[0], "ssh-ed25519");
+        assert_eq!(fields[2], comment);
+        let public = ssh_key::PublicKey::from_openssh(line).unwrap();
+        assert_eq!(public.key_data(), key.public_key().key_data());
+        assert_eq!(public.comment(), comment);
+    }
+
+    #[test]
+    fn ssh_ed25519_calls_produce_distinct_keys() {
+        let a = generate_parts(&ed25519("c")).unwrap();
+        let b = generate_parts(&ed25519("c")).unwrap();
+        assert_ne!(*a[0].value, *b[0].value);
+        assert_ne!(*a[1].value, *b[1].value);
+    }
+
+    #[test]
+    fn single_value_policies_yield_one_unsuffixed_part() {
+        let p = SecretGenPolicy::Token {
+            length: 12,
+            prefix: None,
+        };
+        let parts = generate_parts(&p).unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].suffix, "");
+        assert_eq!(parts[0].value.len(), 12);
     }
 }
