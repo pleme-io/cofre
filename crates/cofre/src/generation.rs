@@ -57,6 +57,13 @@ fn ssh_ed25519(comment: &str) -> Result<Vec<Part>, GenerationError> {
             .to_openssh()
             .map_err(|_| GenerationError::SshEncoding)?,
     );
+    let bare = Zeroizing::new(
+        public
+            .split(' ')
+            .take(2)
+            .collect::<Vec<&str>>()
+            .join(" "),
+    );
     Ok(vec![
         Part {
             suffix: "private",
@@ -65,6 +72,10 @@ fn ssh_ed25519(comment: &str) -> Result<Vec<Part>, GenerationError> {
         Part {
             suffix: "public",
             value: public,
+        },
+        Part {
+            suffix: "public_bare",
+            value: bare,
         },
     ])
 }
@@ -309,6 +320,24 @@ mod tests {
         let public = ssh_key::PublicKey::from_openssh(line).unwrap();
         assert_eq!(public.key_data(), key.public_key().key_data());
         assert_eq!(public.comment(), comment);
+    }
+
+    #[test]
+    fn ssh_ed25519_bare_public_half_is_type_and_key_without_the_comment() {
+        let comment = "git@github.com:o/r.git";
+        let parts = generate_parts(&ed25519(comment)).unwrap();
+        let bare: &str = &parts[2].value;
+        assert_eq!(parts[2].suffix, "public_bare");
+        let fields: Vec<&str> = bare.split(' ').collect();
+        assert_eq!(fields.len(), 2);
+        assert!(!bare.contains(comment));
+        assert!(!bare.ends_with(' '));
+        assert!(!bare.contains('\n'));
+        let line: &str = &parts[1].value;
+        assert!(line.starts_with(&format!("{bare} ")));
+        let public = ssh_key::PublicKey::from_openssh(bare).unwrap();
+        let key = ssh_key::PrivateKey::from_openssh(parts[0].value.as_bytes()).unwrap();
+        assert_eq!(public.key_data(), key.public_key().key_data());
     }
 
     #[test]

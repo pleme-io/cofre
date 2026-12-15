@@ -122,9 +122,10 @@ pub enum SecretGenPolicy {
     /// A WireGuard X25519 keypair. Materializes TWO secrets at once:
     /// `<path>.private` and `<path>.public`, both base64 (32 bytes each).
     WireguardKeypair,
-    /// An SSH keypair (Ed25519 or RSA). Same dual-path materialization
-    /// as WireGuard: `<path>.private` (OpenSSH PEM), `<path>.public`
-    /// (`ssh-ed25519 AAAA... comment` line).
+    /// An SSH keypair (Ed25519 or RSA): `<path>.private` (OpenSSH PEM,
+    /// carrying the comment), `<path>.public` (`ssh-ed25519 AAAA... comment`
+    /// line) and `<path>.public_bare` (`ssh-ed25519 AAAA...`, the form a
+    /// forge stores and reads back, so a declaration of it plans clean).
     SshKeypair {
         algo: SshAlgo,
         #[serde(default)]
@@ -152,7 +153,7 @@ pub enum TlsAlgo {
 
 impl SecretGenPolicy {
     /// How many distinct backend paths this policy materializes. Most
-    /// policies are 1; keypair policies are 2.
+    /// policies are 1; WireGuard and TLS keypairs are 2; SSH keypairs are 3.
     #[must_use]
     pub fn backend_paths(&self) -> usize {
         self.target_suffixes().len()
@@ -161,7 +162,8 @@ impl SecretGenPolicy {
     #[must_use]
     pub fn target_suffixes(&self) -> &'static [&'static str] {
         match self {
-            Self::WireguardKeypair | Self::SshKeypair { .. } => &["private", "public"],
+            Self::WireguardKeypair => &["private", "public"],
+            Self::SshKeypair { .. } => &["private", "public", "public_bare"],
             Self::TlsKeypair { .. } => &["key", "crt"],
             Self::PasswordRandom { .. } | Self::PreSharedKey { .. } | Self::Token { .. } => &[""],
         }
@@ -1121,12 +1123,13 @@ mod tests {
     }
 
     #[test]
-    fn ssh_keypair_targets_are_private_and_public_under_the_yaml_path() {
+    fn ssh_keypair_targets_are_private_public_and_bare_public_under_the_yaml_path() {
         assert_eq!(
             deploy_key("git@github.com:o/r.git").materialization_targets(),
             vec![
                 "sops:/s/secrets.yaml:github.deploy-keys.repo.private".to_string(),
                 "sops:/s/secrets.yaml:github.deploy-keys.repo.public".to_string(),
+                "sops:/s/secrets.yaml:github.deploy-keys.repo.public_bare".to_string(),
             ]
         );
     }
