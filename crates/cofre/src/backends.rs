@@ -411,8 +411,12 @@ fn apply_hook_entry(root: &mut suminuri_yaml::Value, entry: &SopsHookEntry) -> S
             return SopsHookOutcome::RefusedPartial;
         }
     }
-    let Ok(parts) = generation::generate_parts(&entry.policy) else {
-        return SopsHookOutcome::GenerationFailed;
+    let parts = match generation::generate_parts(&entry.policy) {
+        Ok(parts) => parts,
+        Err(why) => {
+            eprintln!("cofre: {}: {why}", entry.yaml_path);
+            return SopsHookOutcome::GenerationFailed;
+        }
     };
     for part in parts {
         yaml_set(

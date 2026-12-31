@@ -124,6 +124,7 @@ cofre apply --manifest my-plan.yaml --rotate vnc-password
 | `WireguardKeypair` | X25519 keypair → `<path>.private` + `<path>.public`. *(planned)* |
 | `SshKeypair { algo, comment }` | Ed25519 → OpenSSH PEM at `.private` + authorized_keys line at `.public`, both carrying `comment`. RSA-4096 planned. |
 | `TlsKeypair { algo, validity_days }` | Self-signed cert + key. *(planned)* |
+| `KubernetesSecret { reach, namespace, name, key }` | Nothing new: the value a reconciler already placed under one key of a Kubernetes Secret, copied to the backend without being shown. |
 
 ## Backends
 

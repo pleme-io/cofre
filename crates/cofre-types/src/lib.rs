@@ -134,6 +134,15 @@ pub enum SecretGenPolicy {
     /// A self-signed TLS keypair, valid `validity_days` from generation.
     /// Materializes `<path>.key` (PEM) + `<path>.crt` (PEM).
     TlsKeypair { algo: TlsAlgo, validity_days: u32 },
+    /// Not generated: copied from one key of a Kubernetes Secret, where a
+    /// reconciler already placed it. `reach` is the command that asks that
+    /// cluster, up to and including `kubectl`; cofre adds the read itself.
+    KubernetesSecret {
+        reach: Vec<String>,
+        namespace: String,
+        name: String,
+        key: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -165,7 +174,10 @@ impl SecretGenPolicy {
             Self::WireguardKeypair => &["private", "public"],
             Self::SshKeypair { .. } => &["private", "public", "public_bare"],
             Self::TlsKeypair { .. } => &["key", "crt"],
-            Self::PasswordRandom { .. } | Self::PreSharedKey { .. } | Self::Token { .. } => &[""],
+            Self::PasswordRandom { .. }
+            | Self::PreSharedKey { .. }
+            | Self::Token { .. }
+            | Self::KubernetesSecret { .. } => &[""],
         }
     }
 }
@@ -441,6 +453,14 @@ pub enum PlanError {
     InvalidAkeylessPath(String),
     #[error("SshKeypair comment must be printable with no control characters (was {0:?})")]
     InvalidSshComment(String),
+    #[error(
+        "KubernetesSecret reach must start with an absolute path, and each word must match [A-Za-z0-9._/:@=+-]+ (was {0:?})"
+    )]
+    InvalidReach(Vec<String>),
+    #[error(
+        "KubernetesSecret {field} must match [A-Za-z0-9._-]+ and not start with '-' (was {was:?})"
+    )]
+    InvalidKubernetesName { field: &'static str, was: String },
     #[error("plan must contain at least one secret")]
     EmptyPlan,
 }
@@ -449,6 +469,19 @@ fn is_slug(s: &str) -> bool {
     !s.is_empty()
         && s.chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+fn is_reach_word(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._/:@=+-".contains(c))
+}
+
+fn is_kubernetes_name(s: &str) -> bool {
+    !s.is_empty()
+        && !s.starts_with('-')
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
 }
 
 fn is_token_prefix(s: &str) -> bool {
@@ -568,6 +601,26 @@ fn validate_generation(g: &SecretGenPolicy) -> Result<(), PlanError> {
             }
         }
         SecretGenPolicy::WireguardKeypair => {}
+        SecretGenPolicy::KubernetesSecret {
+            reach,
+            namespace,
+            name,
+            key,
+        } => {
+            if !reach.first().is_some_and(|w| w.starts_with('/'))
+                || !reach.iter().all(|w| is_reach_word(w))
+            {
+                return Err(PlanError::InvalidReach(reach.clone()));
+            }
+            for (field, was) in [("namespace", namespace), ("name", name), ("key", key)] {
+                if !is_kubernetes_name(was) {
+                    return Err(PlanError::InvalidKubernetesName {
+                        field,
+                        was: was.clone(),
+                    });
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -1225,10 +1278,94 @@ secrets:
                 algo: TlsAlgo::Ed25519,
                 validity_days: 1,
             },
+            copied(&["/bin/kubectl"], "n", "s", "k"),
         ] {
             let mut s = deploy_key("");
             s.generation = Some(g.clone());
             assert_eq!(s.materialization_targets().len(), g.backend_paths());
+        }
+    }
+
+    fn copied(reach: &[&str], namespace: &str, name: &str, key: &str) -> SecretGenPolicy {
+        SecretGenPolicy::KubernetesSecret {
+            reach: reach.iter().map(ToString::to_string).collect(),
+            namespace: namespace.into(),
+            name: name.into(),
+            key: key.into(),
+        }
+    }
+
+    #[test]
+    fn kubernetes_secret_declaration_parses_from_yaml() {
+        let y = r"
+apiVersion: pleme.io/v1
+kind: SecretMaterializationPlan
+metadata:
+  name: copied
+secrets:
+  - name: key-id
+    backend:
+      kind: sops
+      file: /s.yaml
+      yaml_path: aws.key-id
+    generation:
+      kind: kubernetes-secret
+      reach: [/usr/bin/ssh, host, kubectl]
+      namespace: sys
+      name: machine-key
+      key: key-id
+";
+        let plan = SecretMaterializationPlan::from_yaml(y).unwrap();
+        assert_eq!(
+            plan.secrets[0].generation,
+            Some(copied(
+                &["/usr/bin/ssh", "host", "kubectl"],
+                "sys",
+                "machine-key",
+                "key-id"
+            ))
+        );
+        assert_eq!(
+            plan.secrets[0].materialization_targets(),
+            vec!["sops:/s.yaml:aws.key-id"]
+        );
+    }
+
+    #[test]
+    fn a_reach_that_is_not_plain_words_from_an_absolute_path_is_rejected() {
+        for reach in [
+            &[][..],
+            &["kubectl"][..],
+            &["/bin/kubectl", ""][..],
+            &["/bin/kubectl", "a b"][..],
+            &["/bin/kubectl", "a;b"][..],
+            &["/bin/kubectl", "$(id)"][..],
+        ] {
+            assert!(
+                matches!(
+                    validate_generation(&copied(reach, "n", "s", "k")),
+                    Err(PlanError::InvalidReach(_))
+                ),
+                "{reach:?}"
+            );
+        }
+        assert!(validate_generation(&copied(&["/bin/kubectl"], "n", "s", "k.a_b-c")).is_ok());
+    }
+
+    #[test]
+    fn a_kubernetes_name_that_could_be_a_flag_or_a_second_command_is_rejected() {
+        for (n, s, k, bad) in [
+            ("-A", "s", "k", "namespace"),
+            ("n", "s;id", "k", "name"),
+            ("n", "s", "", "key"),
+        ] {
+            assert!(
+                matches!(
+                    validate_generation(&copied(&["/bin/kubectl"], n, s, k)),
+                    Err(PlanError::InvalidKubernetesName { field, .. }) if field == bad
+                ),
+                "{bad}"
+            );
         }
     }
 

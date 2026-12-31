@@ -22,6 +22,7 @@ serde = { workspace = true }
 serde_norway = { workspace = true }
 suminuri-yaml = { workspace = true }
 serde_json = { workspace = true }
+base64 = "0.22"
 thiserror = { workspace = true }
 clap = { workspace = true }
 getrandom = { workspace = true }

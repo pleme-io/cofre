@@ -169,3 +169,34 @@ older than the rotation window:
 | `Quarterly` | 90 days |
 | `Yearly` | 365 days |
 | `Never` | Never; `--rotate` refuses |
+
+## `KubernetesSecret { reach, namespace, name, key }`
+
+Copies one key of a Kubernetes Secret into the backend. Nothing is generated.
+
+```mermaid
+flowchart LR
+  r[a reconciler makes a key] --> s[(Kubernetes Secret)] -- cofre apply --> b[(SOPS or Akeyless)]
+```
+
+| Field | Meaning |
+|-------|---------|
+| `reach` | The command that asks the cluster, up to and including `kubectl`, one word per entry. It starts with an absolute path. |
+| `namespace`, `name`, `key` | Where the value is. |
+
+**When to use:** a cloud key that infrastructure code made and that a machine needs in its own secret file.
+
+| Case | What happens |
+|---|---|
+| the value is already in the backend | skipped; `--rotate <name>` copies it again after the source changed |
+| the cluster refuses, or is not there | an error with the exit code, never the output |
+| the key is absent, empty or not text | an error; nothing is written |
+
+```yaml
+generation:
+  kind: kubernetes-secret
+  reach: [/usr/bin/ssh, build-host, kubectl]
+  namespace: infra
+  name: machine-key
+  key: access-key-id
+```

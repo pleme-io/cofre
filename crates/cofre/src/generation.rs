@@ -19,6 +19,12 @@ pub enum GenerationError {
     NotYetImplemented(&'static str),
     #[error("OpenSSH key encoding failure")]
     SshEncoding,
+    #[error("the cluster was not asked: {0}")]
+    Unreached(std::io::ErrorKind),
+    #[error("the cluster did not give the Secret (exit {0:?})")]
+    Refused(Option<i32>),
+    #[error("the Secret holds no text under that key")]
+    NoSuchKey,
 }
 
 pub struct Part {
@@ -57,13 +63,7 @@ fn ssh_ed25519(comment: &str) -> Result<Vec<Part>, GenerationError> {
             .to_openssh()
             .map_err(|_| GenerationError::SshEncoding)?,
     );
-    let bare = Zeroizing::new(
-        public
-            .split(' ')
-            .take(2)
-            .collect::<Vec<&str>>()
-            .join(" "),
-    );
+    let bare = Zeroizing::new(public.split(' ').take(2).collect::<Vec<&str>>().join(" "));
     Ok(vec![
         Part {
             suffix: "private",
@@ -115,6 +115,75 @@ fn generate(policy: &SecretGenPolicy) -> Result<Zeroizing<String>, GenerationErr
         }
         SecretGenPolicy::SshKeypair { .. } => Err(GenerationError::NotYetImplemented("SshKeypair")),
         SecretGenPolicy::TlsKeypair { .. } => Err(GenerationError::NotYetImplemented("TlsKeypair")),
+        SecretGenPolicy::KubernetesSecret {
+            reach,
+            namespace,
+            name,
+            key,
+        } => from_kubernetes(reach, namespace, name, key),
+    }
+}
+
+fn from_kubernetes(
+    reach: &[String],
+    namespace: &str,
+    name: &str,
+    key: &str,
+) -> Result<Zeroizing<String>, GenerationError> {
+    let (program, rest) = reach
+        .split_first()
+        .ok_or(GenerationError::Unreached(std::io::ErrorKind::InvalidInput))?;
+    let asked = std::process::Command::new(program)
+        .args(rest)
+        .args([
+            "get",
+            "secret",
+            name,
+            "--namespace",
+            namespace,
+            "--output",
+            "json",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| GenerationError::Unreached(e.kind()))?;
+    let answer = Zeroizing::new(asked.stdout);
+    if !asked.status.success() {
+        return Err(GenerationError::Refused(asked.status.code()));
+    }
+    value_under(&answer, key)
+}
+
+#[derive(serde::Deserialize)]
+struct HeldSecret {
+    #[serde(default)]
+    data: std::collections::BTreeMap<String, HeldValue>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(from = "String")]
+struct HeldValue(Zeroizing<String>);
+
+impl From<String> for HeldValue {
+    fn from(text: String) -> Self {
+        Self(Zeroizing::new(text))
+    }
+}
+
+fn value_under(answer: &[u8], key: &str) -> Result<Zeroizing<String>, GenerationError> {
+    use base64::Engine as _;
+    let mut held: HeldSecret =
+        serde_json::from_slice(answer).map_err(|_| GenerationError::NoSuchKey)?;
+    let HeldValue(encoded) = held.data.remove(key).ok_or(GenerationError::NoSuchKey)?;
+    let bytes = Zeroizing::new(
+        base64::engine::general_purpose::STANDARD
+            .decode(encoded.as_bytes())
+            .map_err(|_| GenerationError::NoSuchKey)?,
+    );
+    match std::str::from_utf8(&bytes) {
+        Ok(text) if !text.is_empty() => Ok(Zeroizing::new(text.to_owned())),
+        _ => Err(GenerationError::NoSuchKey),
     }
 }
 
@@ -346,6 +415,47 @@ mod tests {
         let b = generate_parts(&ed25519("c")).unwrap();
         assert_ne!(*a[0].value, *b[0].value);
         assert_ne!(*a[1].value, *b[1].value);
+    }
+
+    fn copied(reach: &[&str], key: &str) -> SecretGenPolicy {
+        SecretGenPolicy::KubernetesSecret {
+            reach: reach.iter().map(ToString::to_string).collect(),
+            namespace: "sys".into(),
+            name: "machine-key".into(),
+            key: key.into(),
+        }
+    }
+
+    #[test]
+    fn a_value_is_read_from_the_key_that_was_asked_for() {
+        let answer = br#"{"kind":"Secret","data":{"id":"QUJD","secret":"eC95K3o=","empty":"","bin":"/w=="}}"#;
+        assert_eq!(*value_under(answer, "id").unwrap(), "ABC");
+        assert_eq!(*value_under(answer, "secret").unwrap(), "x/y+z");
+        for key in ["gone", "empty", "bin"] {
+            assert!(
+                matches!(value_under(answer, key), Err(GenerationError::NoSuchKey)),
+                "{key}"
+            );
+        }
+        assert!(value_under(b"{}", "id").is_err());
+        assert!(value_under(b"not json", "id").is_err());
+    }
+
+    #[test]
+    fn a_cluster_that_refuses_or_is_not_there_gives_no_value_and_no_text() {
+        let refused = generate_parts(&copied(&["/usr/bin/false"], "id"))
+            .err()
+            .map(|e| e.to_string());
+        let gone = generate_parts(&copied(&["/no/such/kubectl"], "id"))
+            .err()
+            .map(|e| e.to_string());
+        assert!(gone.is_some_and(|m| m.starts_with("the cluster was not asked")));
+        if std::path::Path::new("/usr/bin/false").exists() {
+            assert_eq!(
+                refused.as_deref(),
+                Some("the cluster did not give the Secret (exit Some(1))")
+            );
+        }
     }
 
     #[test]

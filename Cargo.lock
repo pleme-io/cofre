@@ -469,6 +469,7 @@ name = "cofre"
 version = "0.1.34"
 dependencies = [
  "akeyless-api",
+ "base64 0.22.1",
  "blake3",
  "clap",
  "cofre-types",
