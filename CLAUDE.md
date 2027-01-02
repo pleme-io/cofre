@@ -40,7 +40,7 @@ ever exposing plaintext to the operator.
             │
             ▼
    upstream typescape            — emits a SecretMaterializationPlan via cofre-types
-   (e.g. arch-synthesizer/src/cofre_bridge.rs)
+   (a function in the crate that owns those types)
 ```
 
 ## Hard rules (security-critical)
@@ -86,9 +86,9 @@ violations:
 
 ## Companion typescapes
 
-- `pleme-io/arch-synthesizer/src/cofre_bridge.rs` — emits
-  `SecretMaterializationPlan` from any typescape that carries
-  `cofre_types::SecretRef`s. First user: `RemoteAccessHostDecl`.
+- A bridge function emits a `SecretMaterializationPlan` from any typescape
+  that carries `cofre_types::SecretRef`s. First user: a declaration of
+  remote-access hosts.
 
 ## Tests
 

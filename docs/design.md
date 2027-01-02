@@ -1,3 +1,8 @@
+---
+kind: explanation
+checked: 2026-04-28
+---
+
 # Design
 
 ## The pattern
@@ -47,10 +52,9 @@ The split matters because:
 
 ## The typescape pattern
 
-Upstream typescapes (in arch-synthesizer or anywhere else) walk their
+Upstream typescapes walk their
 own typed declarations and emit a `SecretMaterializationPlan`. Example:
-`pleme-io/arch-synthesizer/src/cofre_bridge.rs` walks a
-`RemoteAccessHostDecl` and emits one plan per host:
+a bridge walks a `RemoteAccessHostDecl` and emits one plan per host:
 
 ```rust
 pub fn remote_access_to_plan(decl: &RemoteAccessHostDecl) -> SecretMaterializationPlan {

@@ -1,3 +1,10 @@
+---
+kind: reference
+watches: crates/cofre-types/src/lib.rs#SecretGenPolicy
+checked: 2026-12-31
+seal: 15e5b4cc2582
+---
+
 # Generation Policies
 
 Every `SecretGenPolicy` variant. Pick the right one for the consumer.

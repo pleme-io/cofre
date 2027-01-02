@@ -152,8 +152,8 @@ A **`SecretMaterializationPlan`** is a typed, serializable manifest of:
 Plans are usually rendered by an upstream typescape and consumed by
 `cofre apply`. Examples in the wild:
 
-- `pleme-io/arch-synthesizer/src/cofre_bridge.rs` — emits one plan per
-  remote-access host (the `RemoteAccessHostDecl` typescape).
+- a bridge that emits one plan per remote-access host from its typed
+  declaration ([the pattern](docs/design.md)).
 
 ## Documentation
 

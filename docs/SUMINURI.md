@@ -1,3 +1,8 @@
+---
+kind: explanation
+checked: 2026-08-19
+---
+
 # suminuri (墨塗り) — sops, naturalized
 
 **墨塗り** — *sumi* (墨, ink) + *nuri* (塗り, painting over). The Japanese word for a

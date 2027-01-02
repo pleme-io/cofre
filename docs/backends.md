@@ -1,3 +1,10 @@
+---
+kind: howto
+watches: crates/cofre/src/backends.rs#SecretBackend
+checked: 2027-01-02
+seal: 1bb838f2b770
+---
+
 # Implementing a custom `SecretBackend`
 
 cofre's `SecretBackend` trait is the open extension point. Implement it

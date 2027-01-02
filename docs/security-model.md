@@ -1,3 +1,8 @@
+---
+kind: explanation
+checked: 2026-04-28
+---
+
 # Security Model
 
 ## Threat model

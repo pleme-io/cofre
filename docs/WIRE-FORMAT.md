@@ -1,3 +1,7 @@
+---
+kind: receipt
+---
+
 # The sops wire format — measured, not recalled
 
 Every claim here was read out of the sops v3 Go source, or measured by running a
